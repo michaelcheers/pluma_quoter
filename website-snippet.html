@@ -1,0 +1,65 @@
+<!--
+  Pluma Quoter — code for the plumatranslations.com page that embeds the quoter.
+
+  1. Put the iframe where the quoter should appear. Change from/to/service/
+     turnaround/doc per service page (or leave them out). Add &test to use
+     PayPal sandbox.
+  2. Put the <script> once on the page, after Google Tag Manager.
+
+  Events arrive in GTM's dataLayer with GA4's standard names, so in GTM you
+  only need a "Custom Event" trigger per event name (quote_start,
+  quote_complete, document_upload, generate_lead, begin_checkout, purchase)
+  and a GA4 Event tag that reads the parameters as Data Layer Variables.
+  For begin_checkout and purchase the values also sit under `ecommerce`,
+  the format GA4's e-commerce reports expect.
+-->
+
+<iframe id="pluma-quoter"
+        src="https://YOUR-GITHUB-PAGES-ADDRESS/index.html?embed=true&from=es&to=en&service=certified&turnaround=standard&doc=birth-certificate"
+        title="Get an instant translation quote"
+        style="width:100%; border:0; display:block; height:900px;"
+        scrolling="no"></iframe>
+
+<script>
+(function () {
+  // Must be the address the quoter is served from (scheme + host only).
+  var QUOTER_ORIGIN = 'https://YOUR-GITHUB-PAGES-HOST';
+
+  var iframe = document.getElementById('pluma-quoter');
+  window.dataLayer = window.dataLayer || [];
+
+  window.addEventListener('message', function (e) {
+    if (e.origin !== QUOTER_ORIGIN) return;           // ignore anyone else
+    var msg = e.data;
+    if (!msg || msg.source !== 'pluma-quoter') return;
+
+    if (msg.type === 'pluma:resize' && msg.height > 0) {
+      iframe.style.height = msg.height + 'px';
+    }
+
+    if (msg.type === 'pluma:scroll' || msg.type === 'pluma:page') {
+      var top = iframe.getBoundingClientRect().top + window.pageYOffset + (msg.top || 0);
+      window.scrollTo({ top: Math.max(0, top - 20), behavior: 'smooth' });
+    }
+
+    if (msg.type === 'pluma:event' && msg.event) {
+      var p = msg.params || {};
+      var push = { event: msg.event };
+      for (var k in p) push[k] = p[k];
+
+      if (msg.event === 'begin_checkout' || msg.event === 'purchase') {
+        window.dataLayer.push({ ecommerce: null });   // clear the previous one
+        push.ecommerce = {
+          transaction_id: p.transaction_id,
+          value: p.value,
+          currency: p.currency,
+          shipping: p.shipping,
+          tax: p.tax,
+          items: p.items
+        };
+      }
+      window.dataLayer.push(push);
+    }
+  });
+})();
+</script>

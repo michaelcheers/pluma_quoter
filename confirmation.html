@@ -75,11 +75,19 @@
   </div>
 </div>
 
+<script src="embed.js"></script>
+<script src="app.js"></script>
 <script>
 (function () {
   if (new URLSearchParams(location.search).get('embed') === 'true') {
     document.body.classList.add('embed');
   }
+
+  // Tell the parent we changed page so it can scroll back to the top of the
+  // iframe (otherwise a phone user stays scrolled down at the old Pay button).
+  // The `purchase` event is sent from index.html, before this page loads.
+  PlumaEmbed.post({ type: 'pluma:page', page: 'confirmation' });
+  PlumaEmbed.scrollTo(0);
 
   const params = new URLSearchParams(location.search);
   const $ = id => document.getElementById(id);
@@ -109,8 +117,10 @@
   const from = params.get('fromLanguage');
   const to   = params.get('toLanguage');
   if (from && to) {
-    set('sumLanguage',
-      (LANG_LABELS[from] || cap(from)) + ' → ' + (LANG_LABELS[to] || cap(to)));
+    const label = (code) => (window.PlumaQuoter
+      ? PlumaQuoter.languageLabel(PlumaQuoter.ALL_LANGUAGES || PlumaQuoter.FROM_LANGUAGES, code)
+      : null) || LANG_LABELS[code] || cap(code);
+    set('sumLanguage', label(from) + ' → ' + label(to));
   }
 
   set('sumPages', params.get('pages'));

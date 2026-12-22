@@ -86,6 +86,11 @@
         <input type="email" id="email" name="email" required
                autocomplete="email" placeholder="you@example.com">
       </div>
+      <div class="form-group">
+        <label for="phone">Phone</label>
+        <input type="tel" id="phone" name="phone" required
+               autocomplete="tel" placeholder="+1 604 555 0123">
+      </div>
     </div>
 
     <!-- ================= INSTANT QUOTE BLOCK ================= -->
@@ -298,6 +303,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha256-rMfkFFWoB2W1/Zx+4bgHim0WC7vKRVrq6FTeZclH1Z4=" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/docx-preview@0.3.7/dist/docx-preview.min.js" integrity="sha256-oBGkmQFqJp6wSLhVij7vyUvDNWjvQ0I1lDlI/ySkAAU=" crossorigin="anonymous"></script>
+<script src="embed.js"></script>
 <script src="app.js"></script>
 <script>
 (function () {
@@ -337,6 +343,7 @@
   const expressDesc         = document.getElementById('expressDesc');
   const nameInput           = document.getElementById('name');
   const emailInput          = document.getElementById('email');
+  const phoneInput          = document.getElementById('phone');
 
   const instantBlock        = document.getElementById('instantBlock');
   const manualBlock         = document.getElementById('manualBlock');
@@ -423,6 +430,101 @@
   populateLanguage(langFrom, PlumaQuoter.FROM_LANGUAGES);
   populateLanguage(langTo,   PlumaQuoter.TO_LANGUAGES);
   renderServiceTypes();
+
+  // ====================================================================
+  // URL preselection, e.g. index.html?embed=true&from=es&to=en&service=certified&turnaround=express
+  //   from / to  : language codes from PlumaQuoter.ALL_LANGUAGES (es, en, de...)
+  //   service    : certified | professional | notarized
+  //   turnaround : standard | express
+  //   doc        : document type slug (e.g. birth-certificate). The form has
+  //                no document-type field yet, so it is only passed along
+  //                in analytics events as `document_type`.
+  // Unknown values are ignored, so a bad link just shows the normal form.
+  // ====================================================================
+  const urlParams = new URLSearchParams(location.search);
+  function preselectLanguage(sel, list, code, key) {
+    if (code && list.some(l => l.id === code)) {
+      sel.value = code;
+      state[key] = code;
+    }
+  }
+  preselectLanguage(langFrom, PlumaQuoter.FROM_LANGUAGES, urlParams.get('from'), 'fromLang');
+  preselectLanguage(langTo,   PlumaQuoter.TO_LANGUAGES,   urlParams.get('to'),   'toLang');
+  const presetService = urlParams.get('service');
+  if (presetService && PlumaQuoter.getServiceType(presetService)) {
+    state.serviceId = presetService;
+    const radio = document.getElementById('service-' + presetService);
+    if (radio) radio.checked = true;
+  }
+  const presetTurnaround = (urlParams.get('turnaround') || '').toLowerCase();
+  if (presetTurnaround === 'standard' || presetTurnaround === 'express') {
+    state.turnaround = presetTurnaround;
+    const radio = document.querySelector('input[name="turnaround"][value="' + presetTurnaround + '"]');
+    if (radio) radio.checked = true;
+  }
+  const presetDoc = (urlParams.get('doc') || '').toLowerCase();
+  const documentType = /^[a-z0-9-]{1,40}$/.test(presetDoc) ? presetDoc : '';
+
+  // ====================================================================
+  // Analytics helpers — no name, email, file names or document content.
+  // ====================================================================
+  function currentSubtotal() {
+    return PlumaQuoter.calculateSubtotal(state.pages, state.turnaround, state.serviceId);
+  }
+  function currentTotal() {
+    return PlumaQuoter.calculateTotal(
+      state.pages, state.turnaround, state.serviceId, state.includeShipping);
+  }
+  // quote_id: random and anonymous, one per visit to the form, so every
+  // event from the same quote can be tied together.
+  const quoteId = 'q_' + ((window.crypto && crypto.randomUUID)
+    ? crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+    : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+  function currentQuoteMode() {
+    if (state.filesTooLarge) return '';
+    const d = PlumaQuoter.getQuoteMode({
+      serviceId: state.serviceId, fromLang: state.fromLang, toLang: state.toLang,
+      pageCountKnown: state.pageCountKnown, pages: state.pages,
+    });
+    return d.mode === 'manual' ? 'manual'
+      : (d.mode === 'instant' && state.pages > 0) ? 'instant' : '';
+  }
+  function analyticsParams(extra) {
+    const p = {
+      quote_id: quoteId,
+      service_type: state.serviceId || '',
+      source_language: state.fromLang || '',
+      target_language: state.toLang || '',
+      turnaround: state.turnaround || '',
+    };
+    if (state.files.length) p.document_count = state.files.length;
+    if (state.pageCountKnown === true && state.pages > 0) p.page_count = state.pages;
+    const mode = currentQuoteMode();
+    if (mode) p.quote_mode = mode;
+    if (documentType) p.document_type = documentType;
+    return Object.assign(p, extra || {});
+  }
+  function ecommerceItems(value) {
+    const service = PlumaQuoter.getServiceType(state.serviceId) || {};
+    return [{
+      item_id: state.serviceId,
+      item_name: service.label || state.serviceId,
+      item_variant: state.turnaround,
+      price: value,
+      quantity: 1,
+    }];
+  }
+
+  // quote_start: the first time the visitor touches the form. Capture phase,
+  // so it runs before the field's own handler re-renders the quote.
+  let userStarted = false;
+  function onFirstInteraction() {
+    if (userStarted) return;
+    userStarted = true;
+    PlumaEmbed.trackOnce('quote_start', analyticsParams());
+  }
+  form.addEventListener('change', onFirstInteraction, true);
+  form.addEventListener('input', onFirstInteraction, true);
 
   // ====================================================================
   // File parsing (PDF / DOCX / DOC / TXT / images) — unchanged logic,
@@ -691,6 +793,9 @@
       pagesInput.value = '';
       pagesNote.textContent = "We couldn't automatically count pages in at least one file — we'll quote it manually.";
     }
+    PlumaEmbed.track('document_upload', analyticsParams({
+      page_count_detected: allOk,
+    }));
     render();
   }
 
@@ -716,6 +821,17 @@
   // ====================================================================
   function openTcModal() {
     tcModal.classList.remove('hidden');
+    if (PlumaEmbed.embedded) {
+      // In an auto-sized iframe the iframe is as tall as the form, so a
+      // "fixed, centred" modal could open far off-screen on a phone. Place
+      // it next to the button instead and ask the parent to scroll there.
+      const dialog = tcModal.querySelector('.tc-modal-dialog');
+      const btnTop = viewTcBtn.getBoundingClientRect().top + window.scrollY;
+      const bodyH = document.body.getBoundingClientRect().height;
+      const top = Math.max(0, Math.min(btnTop - 40, bodyH - dialog.offsetHeight - 20));
+      tcModal.style.top = top + 'px';
+      PlumaEmbed.scrollTo(top);
+    }
     document.body.style.overflow = 'hidden';
     state.tcOpened = true;
     tcCheckbox.disabled = false;
@@ -807,6 +923,16 @@
       manualBlock.classList.add('hidden');
     }
 
+    // quote_complete: the first time a valid automatic price is shown, after
+    // the visitor has started. Manual-quote requests are counted by
+    // generate_lead instead.
+    if (userStarted && activeMode === 'instant') {
+      PlumaEmbed.trackOnce('quote_complete', analyticsParams({
+        value: currentSubtotal(), currency: 'CAD',
+        shipping: state.includeShipping ? PlumaQuoter.SHIPPING_FEE_CAD : 0,
+      }));
+    }
+
     // --- T&C gate + submit area ---
     if (activeMode) {
       tcGate.classList.remove('hidden');
@@ -892,8 +1018,14 @@
 
     const name = nameInput.value.trim();
     const email = emailInput.value.trim();
+    const phone = phoneInput.value.trim();
     if (!name || !email) {
       showStatus('Please fill in your name and email.', 'error');
+      return;
+    }
+    // At least 7 digits, so a stray character can't pass as a number.
+    if ((phone.match(/\d/g) || []).length < 7) {
+      showStatus('Please enter a phone number we can reach you at.', 'error');
       return;
     }
 
@@ -916,7 +1048,7 @@
     }
 
     if (decision.mode === 'manual') {
-      await submitManualQuote(name, email, decision.reason);
+      await submitManualQuote(name, email, phone, decision.reason);
       return;
     }
 
@@ -925,7 +1057,7 @@
       return;
     }
 
-    await submitInstantOrder(name, email);
+    await submitInstantOrder(name, email, phone);
   });
 
   // --------------------------------------------------------------------
@@ -933,7 +1065,7 @@
   // file names, page count (if available), turnaround (if available),
   // customer name, customer email, notes.
   // --------------------------------------------------------------------
-  async function submitManualQuote(name, email, reason) {
+  async function submitManualQuote(name, email, phone, reason) {
     showStatus('Sending your request…', 'loading');
     try {
       // Manual flow submits one multipart request to /request-quote that
@@ -943,6 +1075,7 @@
       const fd = new FormData();
       fd.append('name', name);
       fd.append('email', email);
+      fd.append('phone', phone);
       fd.append('service', state.serviceId || '');
       fd.append('fromLanguage',
         PlumaQuoter.languageLabel(PlumaQuoter.FROM_LANGUAGES, state.fromLang) || '');
@@ -964,6 +1097,9 @@
       });
 
       if (res.ok) {
+        PlumaEmbed.track('generate_lead', analyticsParams({
+          quote_mode: 'manual', lead_type: 'manual_quote', manual_reason: reason || '',
+        }));
         showStatus("Thanks — we got your message and will reply by email shortly.", 'success');
         requestQuoteBtn.disabled = true;
       } else {
@@ -978,8 +1114,15 @@
   // --------------------------------------------------------------------
   // Instant order → upload files → PayPal flow
   // --------------------------------------------------------------------
-  async function submitInstantOrder(name, email) {
+  async function submitInstantOrder(name, email, phone) {
     payBtn.style.display = 'none';
+
+    const checkoutValue = currentSubtotal();
+    PlumaEmbed.track('begin_checkout', analyticsParams({
+      value: checkoutValue, currency: 'CAD',
+      shipping: state.includeShipping ? PlumaQuoter.SHIPPING_FEE_CAD : 0,
+      items: ecommerceItems(checkoutValue),
+    }));
 
     showStatus('Loading payment options…', 'loading');
 
@@ -991,10 +1134,12 @@
       if (paypalButtons) paypalContainer.innerHTML = '';
 
       const orderPayload = () => ({
-        name, email,
+        name, email, phone,
         service: state.serviceId,
         fromLanguage: state.fromLang,
         toLanguage: state.toLang,
+        fromLanguageLabel: PlumaQuoter.languageLabel(PlumaQuoter.FROM_LANGUAGES, state.fromLang) || '',
+        toLanguageLabel: PlumaQuoter.languageLabel(PlumaQuoter.TO_LANGUAGES, state.toLang) || '',
         pages: state.pages,
         turnaround: state.turnaround,
         includeShipping: state.includeShipping,
@@ -1047,6 +1192,34 @@
               throw new Error(err.message || 'Payment capture failed');
             }
             const result = await res.json();
+
+            // purchase: only reached after the server has captured the
+            // payment with PayPal. Guarded so a retry can't count it twice.
+            // Amounts come from the server, which reads them back from PayPal's
+            // capture; the browser's own figures are only a fallback.
+            const num = (v, fallback) => (isFinite(parseFloat(v)) ? parseFloat(v) : fallback);
+            const paidShipping = num(result.shipping,
+              state.includeShipping ? PlumaQuoter.SHIPPING_FEE_CAD : 0);
+            const paidTax = num(result.tax, 0);
+            const totalPaid = num(result.totalPaid, currentTotal());
+            const paidValue = num(result.subtotal,
+              Math.round((totalPaid - paidShipping - paidTax) * 100) / 100);
+            const purchaseKey = 'pluma_purchase_sent_' + data.orderID;
+            let alreadySent = false;
+            try { alreadySent = sessionStorage.getItem(purchaseKey) === '1'; } catch (e) {}
+            if (!alreadySent) {
+              PlumaEmbed.track('purchase', analyticsParams({
+                transaction_id: data.orderID,
+                value: paidValue,
+                currency: 'CAD',
+                shipping: paidShipping,
+                tax: paidTax,
+                total_paid: totalPaid,
+                items: ecommerceItems(paidValue),
+              }));
+              try { sessionStorage.setItem(purchaseKey, '1'); } catch (e) {}
+            }
+
             const delivery = PlumaQuoter.formatDate(
               PlumaQuoter.calculateDeliveryDate(state.turnaround, state.pages));
             const params = new URLSearchParams({

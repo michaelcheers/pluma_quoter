@@ -872,3 +872,19 @@ body.embed .page-footer {
     font-size: 24px;
   }
 }
+
+/* --- Inside an auto-sized iframe (class set by embed.js) ---
+   The iframe is as tall as the form, so 100vh and "position: fixed; centred"
+   no longer mean "the visible screen". The modal is placed next to the
+   T&C button by JS (style.top) and given a fixed maximum height. */
+html.in-iframe .tc-modal {
+  position: absolute;
+  inset: auto 0 auto 0;
+  align-items: flex-start;
+}
+html.in-iframe .tc-modal-backdrop {
+  position: fixed;
+}
+html.in-iframe .tc-modal-dialog {
+  max-height: 560px;
+}
