@@ -90,6 +90,7 @@ body.embed .page-header {
 
 .form-group input[type="text"],
 .form-group input[type="email"],
+.form-group input[type="tel"],
 .form-group input[type="number"],
 .form-group input[type="file"],
 .form-group select {
